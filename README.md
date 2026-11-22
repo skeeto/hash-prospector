@@ -30,7 +30,7 @@ of rounds.
 **Update**: [TheIronBorn has used combinatorial optimization][best] to
 discover the best known parameters for this construction:
 
-    [16 21f0aaad 15 d35a2d97 15] = 0.10760229515479501
+    [16 21f0aaad 15 735a2d97 15] = 0.10704308166917044
 
 * * *
 
