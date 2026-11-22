@@ -309,6 +309,92 @@ uniquely special and particularly useful. The generator is very unlikely
 to generate the one correct constant for the XOR operator that achieves
 the same effect.
 
+## 64-bit xorshift-multiply mixers: xmx64
+
+`xmx64` is a separate tool for evaluating and searching 64-bit mixers of
+the form
+
+```c
+x ^= x >> s0;  x *= m0;   // repeated for each round (-r, default 2)
+x ^= x >> s1;  x *= m1;
+x ^= x >> s2;
+```
+
+The sampled avalanche score above can't rank good 64-bit mixers. Its
+expected value for a perfect function is 1000/sqrt(N), and real bias adds
+to that in quadrature, so it's buried under the noise floor. Even with the
+floor subtracted, splitmix64's finalizer is indistinguishable from a
+random permutation at 2^30 samples: single-bit avalanche on random inputs
+has run out of signal. What still separates mixers are higher-order
+statistics, structured inputs, and exact linear relations, so `xmx64`
+measures those instead. Every test is deterministic (fixed inputs, shared
+by all candidates) and reported in standard deviations above what a
+random permutation would show:
+
+| family | input differences / inputs | statistic |
+|---|---|---|
+| `bit` | `x ^ 2^j` | each output bit flips half the time |
+| `bit-pairs` | `x ^ 2^j` | each XOR of two output-bit flips is unbiased |
+| `add`, `add-pairs` | `x + 2^j` | the same, for how counters and nearby keys differ |
+| `two` | `x ^ 2^i ^ 2^j` | each output bit (weight 1/64) |
+| `low` | Evensen's RRC streams: rotated, reversed and complemented counters | Gap-16 (fine-binned, like PractRand's) on the raw output and on low-bit extractions, and 64×64 binary rank |
+
+For the differential families, sigma = Σ(z²−1)/sqrt(2·bins). A random
+permutation reads about 0±1 at any sample count, while real flaws grow in
+proportion to the sample count, so the search doubles the samples when
+candidates get too close to tell apart. `low` counts how many doublings
+the 256 streams fall short of the test length, as PractRand would see
+them. Calibrated against `rrc.sh` runs on 14 mixers (the five below, eight
+random ones and two search results): Spearman 0.87 over 3,584 subtests,
+0.95 over the mixers' mean failure lengths.
+
+Exact relations are found with GF(2) linear algebra: sets of output bits
+whose differences XOR to a constant for every input. Every xmxmx has them
+for some two-bit input differences. Those under single-bit and additive
+differences are avoidable, and by default they rank ahead of everything
+else (`-w rel=W` instead charges W sigma per relation). Known mixers, with
+sigma at 2^16 samples and RRC failure exponents (log2 bytes) up to 2^24:
+
+| mixer | relations (bit/add) | sigma | built-in RRC worst, mean | PractRand RRC worst, mean |
+|---|---|---|---|---|
+| fmix64 (MurmurHash3) `[33 ff51afd7ed558ccd 33 c4ceb9fe1a85ec53 33]` | 0/0 | 8473 | 15, 15.7 | 14, 15.9 |
+| splitmix64 (Stafford Mix13) `[30 bf58476d1ce4e5b9 27 94d049bb133111eb 31]` | 34/28 | 5755 | 16, 17.7 | 16, 18.6 |
+| moremur (Evensen) `[27 3c79ac492ba7b653 33 1c69b3f74ac4ae35 27]` | 10/10 | 77 | 15, 23.9 | 15, 23.7 |
+| Maiga's xmxmx `[32 0e9846af9b1a615d 32 0e9846af9b1a615d 28]` | 0/0 | 59 | 18, 24.0 | 20, 24.7 |
+| degski64 `[32 d6e8feb86659fd93 32 d6e8feb86659fd93 32]` | 0/0 | 14140 | 15, 15.8 | |
+
+Usage (build with an OpenMP compiler, e.g. `make CC=gcc xmx64`):
+
+    $ ./xmx64 -T                     # self-test
+    $ ./xmx64 -E -p '[27 3c79ac492ba7b653 33 1c69b3f74ac4ae35 27]'
+    $ ./xmx64 -M -a 24,40            # rank shift tuples
+    $ ./xmx64 -s 32,32,30 -t 3600    # search multipliers for 1 hour
+    $ ./xmx64 -I -p '[...]'          # C code and inverse
+    $ RNG_TEST=/path/to/RNG_test ./rrc.sh '[...]' 30   # PractRand RRC
+
+The search walks single-bit flips of the multipliers and ±1 shift moves,
+kicks out of local optima, and re-checks its finalists on a second input
+set. `rrc.sh` runs all 256 RRC subtests through PractRand (`-tf 2`) in
+parallel and prints Evensen-style tables.
+
+Results from two searches of 20–25 minutes each on 16 threads, with
+PractRand RRC up to 2^24 bytes (worst failure, mean, subtests passing):
+
+| mixer | sigma (2^19, fresh inputs) | PractRand RRC |
+|---|---|---|
+| moremur | ~100 | 2^15, 23.7, 195/256 |
+| Maiga's xmxmx | ~600 | 2^20, 24.7, 229/256 |
+| first search `[30 1eb77d1b574a4d15 35 84e7a0d12754694d 26]` | 12 | 2^15, 24.2, 208/256 |
+| second search `[31 1f69ed13574a6d15 33 24e698c1234e694d 27]` | 50 | 2^19, 24.6, 226/256 |
+
+The second result beats moremur on every measure and has none of its
+single-bit relations. It roughly ties Maiga's mixer: better on the
+differential tests, slightly worse on counters. The first search's result
+showed why the counter tests matter: its raw Gap-16 failures went unseen
+until that test was binned the way PractRand bins it. Every 2-round mixer
+here fails some rotated-counter streams before 2^24. If you need more,
+`-r 3` searches xmxmxmx; mx3 (3 rounds) passes them all.
+
 ## 16-bit hashes
 
 Because the constraints are different for 16-bit hashes there's a separate
